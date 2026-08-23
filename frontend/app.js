@@ -122,11 +122,21 @@ document.addEventListener("DOMContentLoaded", () => {
             const confirmDelete = confirm("Clear all analytics data? This cannot be undone.");
             if (!confirmDelete) return;
 
+            // This is a protected admin action — ask for the admin key and send it
+            // in the X-Admin-Key header. The key is never stored in the code.
+            const adminKey = prompt("Enter the admin key to clear all data:");
+            if (!adminKey) return;
+
             try {
-                const response = await fetch(`${BACKEND_URL}/clear-all`, { method: "DELETE" });
+                const response = await fetch(`${BACKEND_URL}/clear-all`, {
+                    method: "DELETE",
+                    headers: { "X-Admin-Key": adminKey }
+                });
                 if (response.ok) {
                     await fetchAnalyticsHistory();
                     showToast("Dashboard cleared.", "success");
+                } else if (response.status === 401) {
+                    showToast("Unauthorized — wrong admin key.", "error");
                 } else {
                     showToast("Failed to clear dashboard.", "error");
                 }

@@ -1,7 +1,7 @@
 import random
 import string
 import os
-from fastapi import FastAPI, Depends, HTTPException
+from fastapi import FastAPI, Depends, HTTPException, Header
 from fastapi.responses import RedirectResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
@@ -27,6 +27,11 @@ GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 # to your onrender.com URL (or your custom domain once you add one) so the
 # API never hands back a broken localhost link.
 PUBLIC_BASE_URL = os.getenv("PUBLIC_BASE_URL", "http://127.0.0.1:8000").rstrip("/")
+
+# Secret key that protects destructive admin endpoints (e.g. DELETE /clear-all).
+# Set ADMIN_API_KEY in the environment (Render → Environment). If it is not set,
+# the admin endpoints fail closed (refuse the request) rather than allowing anyone in.
+ADMIN_API_KEY = os.getenv("ADMIN_API_KEY")
 
 # Initialize the modern production client using your hidden key
 if GEMINI_API_KEY:
@@ -182,7 +187,17 @@ def get_all_links(db: Session = Depends(database.get_db)):
     return db.query(models.URLItem).all()
 
 @app.delete("/clear-all")
-def clear_all_links(db: Session = Depends(database.get_db)):
+def clear_all_links(
+    db: Session = Depends(database.get_db),
+    x_admin_key: str = Header(None),
+):
+    # Fail closed: if no admin key is configured on the server, nobody can clear the DB.
+    if not ADMIN_API_KEY:
+        raise HTTPException(status_code=503, detail="Admin key not configured on the server.")
+    # Reject the request unless the caller sent the matching secret key.
+    if x_admin_key != ADMIN_API_KEY:
+        raise HTTPException(status_code=401, detail="Unauthorized: invalid or missing admin key.")
+
     try:
         db.query(models.URLItem).delete()
         db.commit()
