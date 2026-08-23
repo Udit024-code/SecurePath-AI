@@ -73,6 +73,24 @@ SecurePath AI is a production-grade, full-stack URL shortening ecosystem featuri
 
 ---
 
+## 🔒 Security: Cross-Origin (CORS) Policy
+
+The backend does **not** accept requests from arbitrary origins. CORS is restricted to
+the official SecurePath AI frontend so that only our own client can call the API from a
+browser. The allowed origins are configurable via the `ALLOWED_ORIGINS` environment
+variable (comma-separated); if unset, it defaults to the production Vercel frontend plus
+the standard `localhost` development origins.
+
+```bash
+# Example (set in Render → Environment)
+ALLOWED_ORIGINS=https://securepath-ai.vercel.app
+```
+
+> Note: `/clear-all` is currently unauthenticated and is a known hardening item — a future
+> revision will place it behind an admin API key.
+
+---
+
 ## 🧪 Official Evaluation Test Cases
 
 To verify the predictive capabilities, fallback heuristics, and UI dynamic rendering of the SecurePath AI Pipeline, use the following standardized evaluation vectors:

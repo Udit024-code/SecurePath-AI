@@ -36,9 +36,26 @@ else:
 
 app = FastAPI()
 
+# Lock CORS down to just our own frontend instead of allowing every origin ("*").
+# The allowed origins are read from the ALLOWED_ORIGINS env var (comma-separated) so
+# they can be changed on Render without touching code. If the var is missing we fall
+# back to the production Vercel frontend plus the usual localhost dev origins.
+_default_origins = (
+    "https://securepath-ai.vercel.app,"
+    "http://localhost:3000,"
+    "http://127.0.0.1:3000,"
+    "http://localhost:5500,"
+    "http://127.0.0.1:5500"
+)
+ALLOWED_ORIGINS = [
+    origin.strip()
+    for origin in os.getenv("ALLOWED_ORIGINS", _default_origins).split(",")
+    if origin.strip()
+]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=ALLOWED_ORIGINS,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
