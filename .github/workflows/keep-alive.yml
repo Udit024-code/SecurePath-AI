@@ -1,0 +1,33 @@
+name: Keep Render Backend Awake
+
+# Render's free tier spins the backend down after ~15 minutes of inactivity, which
+# causes a 30-60s cold start on the next request. This workflow pings the lightweight
+# /health endpoint on a schedule so the instance stays warm.
+#
+# Notes:
+#  - GitHub's scheduled runs can be delayed by a few minutes under load, so we ping
+#    every 10 minutes to stay comfortably under the 15-minute sleep window.
+#  - GitHub automatically disables scheduled workflows after 60 days with no repo
+#    activity; a single push or a manual run re-enables it.
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"   # every 10 minutes
+  workflow_dispatch:          # allows manual "Run workflow" from the Actions tab
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping /health endpoint
+        run: |
+          echo "Pinging backend at $(date -u)"
+          # --fail makes curl return a non-zero exit code on HTTP errors (4xx/5xx).
+          # --retry handles the case where the request itself triggers the cold start
+          # and the first attempt times out while the server boots.
+          curl --fail --silent --show-error \
+               --retry 5 --retry-delay 15 --retry-all-errors \
+               --max-time 90 \
+               https://securepath-backend.onrender.com/health
+          echo ""
+          echo "Ping successful."
