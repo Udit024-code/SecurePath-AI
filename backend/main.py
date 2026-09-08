@@ -81,56 +81,74 @@ def generate_short_code(db: Session, length: int = 6) -> str:
         if not db_exists:
             return code
 
-# Security-Hardened AI Safety Scanner Function
+# ---------------------------------------------------------------------------
+# Two-stage URL threat classification.
+#
+#   Stage 1 (heuristic pre-filter): a cheap, deterministic keyword scan that
+#           short-circuits the obvious cases. If it is confident, we return
+#           immediately and never pay for an LLM call.
+#   Stage 2 (LLM inspection): only ambiguous URLs that the pre-filter cannot
+#           decide are escalated to Gemini 2.5 Flash for a nuanced verdict.
+#
+# This saves cost and latency on the common cases and still degrades
+# gracefully to the heuristic verdict if the model is unavailable.
+# ---------------------------------------------------------------------------
+
+def _heuristic_prefilter(url: str) -> tuple:
+    """Stage 1. Returns (status, reason, confident).
+
+    confident=True  -> the verdict is obvious; skip the LLM.
+    confident=False -> ambiguous; escalate to the LLM in stage 2.
+    """
+    lower_url = url.lower()
+    if "paypal" in lower_url or "signin" in lower_url or "secure" in lower_url or "update" in lower_url:
+        return "Dangerous", "Heuristic pre-filter: high-risk brand-mimicking keyword detected.", True
+    if "hack" in lower_url or "free-money" in lower_url:
+        return "Dangerous", "Heuristic pre-filter: phishing / credential-harvesting indicator.", True
+    if "test" in lower_url or "sketchy" in lower_url:
+        return "Suspicious", "Heuristic pre-filter: unusual domain keyword.", True
+    # No clear signal from the cheap check -> not confident, let the LLM decide.
+    return "Safe", "Heuristic pre-filter cleared the URL.", False
+
+
+def _gemini_inspect(url: str) -> tuple:
+    """Stage 2. Ask Gemini for a nuanced verdict on an ambiguous URL."""
+    prompt = (
+        f"Analyze this URL for phishing, scam, malware, or suspicious parameters: {url}. "
+        "Determine its risk status. Respond in exactly this format and absolutely nothing else:\n"
+        "STATUS: <Safe, Suspicious, or Dangerous> | REASON: <one brief sentence explaining why>"
+    )
+    response = ai_client.models.generate_content(
+        model='gemini-2.5-flash',
+        contents=prompt,
+    )
+    if not response.text:
+        return "Dangerous", "Blocked by Google Safety Filters: high probability of phishing/fraud mimicry."
+
+    text_result = response.text.strip()
+    if "STATUS:" in text_result and "|" in text_result:
+        parts = text_result.split("|")
+        status = parts[0].replace("STATUS:", "").strip()
+        reason = parts[1].replace("REASON:", "").strip()
+        return status, reason
+    return "Safe", "Analyzed successfully by the LLM inspector."
+
+
 def scan_url_safety(url: str) -> tuple:
-    # Fallback heuristics check if the environment key is completely missing or client failed to init
+    """Two-stage classifier: heuristic pre-filter, then LLM only if needed."""
+    # Stage 1: cheap deterministic pre-filter.
+    status, reason, confident = _heuristic_prefilter(url)
+    if confident:
+        return status, reason  # obvious case handled without an LLM call
+
+    # Stage 2: escalate ambiguous URLs to the model, if it is available.
     if not ai_client:
-        lower_url = url.lower()
-        if "paypal" in lower_url or "signin" in lower_url or "secure" in lower_url or "update" in lower_url:
-            return "Dangerous", "Heuristic Match: High-risk brand-mimicking domain detected."
-        if "test" in lower_url or "sketchy" in lower_url:
-            return "Suspicious", "URL contains highly unusual domain keywords."
-        if "hack" in lower_url or "free-money" in lower_url:
-            return "Dangerous", "High probability of phishing or credential harvesting."
-        return "Safe", "Domain cleared by default structural heuristics."
-
+        return status, reason  # no model configured -> trust the pre-filter
     try:
-        prompt = (
-            f"Analyze this URL for phishing, scam, malware, or suspicious parameters: {url}. "
-            "Determine its risk status. Respond in exactly this format and absolutely nothing else:\n"
-            "STATUS: <Safe, Suspicious, or Dangerous> | REASON: <one brief sentence explaining why>"
-        )
-        
-        response = ai_client.models.generate_content(
-            model='gemini-2.5-flash',
-            contents=prompt,
-        )
-        
-        if not response.text:
-            return "Dangerous", "Blocked by Google Safety Filters: High probability of phishing/fraud mimicry."
-
-        text_result = response.text.strip()
-
-        if "STATUS:" in text_result and "|" in text_result:
-            parts = text_result.split("|")
-            status = parts[0].replace("STATUS:", "").strip()
-            reason = parts[1].replace("REASON:", "").strip()
-            return status, reason
-        
-        return "Safe", "Analyzed successfully."
-        
+        return _gemini_inspect(url)
     except Exception as e:
-        print(f"\n⚠️ AI Scanner Exception Caught: {e}\n")
-        
-        lower_url = url.lower()
-        if "paypal" in lower_url or "signin" in lower_url or "secure" in lower_url or "update" in lower_url:
-            return "Dangerous", "Heuristic Match: High-risk brand-mimicking domain detected."
-        if "test" in lower_url or "sketchy" in lower_url:
-            return "Suspicious", "Heuristic analysis flagged unusual keywords."
-        if "hack" in lower_url or "free-money" in lower_url:
-            return "Dangerous", "Heuristic analysis flagged a phishing hazard."
-            
-        return "Safe", "Structural heuristic analysis cleared the URL."
+        print(f"\nAI Scanner Exception Caught: {e}\n")
+        return status, reason  # graceful degradation to the pre-filter verdict
 
 @app.get("/")
 def read_root():
@@ -161,8 +179,17 @@ def shorten_url(payload: URLCreate, db: Session = Depends(database.get_db)):
         # No alias passed, generate a random short code like normal
         short_code = generate_short_code(db)
         
-    status, reason = scan_url_safety(url_to_shorten)
-    
+    # Verdict cache: if we've already classified this exact URL before, reuse
+    # that stored verdict instead of re-inspecting it. This skips a redundant
+    # (and billable) LLM call and returns the verdict almost instantly.
+    cached = db.query(models.URLItem).filter(
+        models.URLItem.original_url == url_to_shorten
+    ).first()
+    if cached:
+        status, reason = cached.safety_status, cached.safety_reason
+    else:
+        status, reason = scan_url_safety(url_to_shorten)
+
     new_url_entry = models.URLItem(
         original_url=url_to_shorten,
         short_code=short_code,

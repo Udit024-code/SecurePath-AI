@@ -5,7 +5,7 @@ class URLItem(Base):
     __tablename__ = "urls"
 
     id = Column(Integer, primary_key=True, index=True)
-    original_url = Column(String, nullable=False)
+    original_url = Column(String, nullable=False, index=True)  # indexed for the verdict cache lookup
     short_code = Column(String, unique=True, index=True, nullable=False)
     clicks = Column(Integer, default=0)
     
