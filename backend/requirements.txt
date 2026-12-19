@@ -1,6 +1,6 @@
 fastapi
 uvicorn
-sqlalchemy
+sqlalchemy==2.0.50
 python-dotenv
 google-genai
 psycopg2-binary

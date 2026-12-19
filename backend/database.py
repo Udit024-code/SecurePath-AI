@@ -9,17 +9,19 @@ load_dotenv()
 
 # Render's local filesystem is ephemeral. Only use the SQLite fallback in development.
 DATABASE_URL = os.getenv("DATABASE_URL") or "sqlite:///./sql_app.db"
-if DATABASE_URL.startswith("postgres://"):
-    DATABASE_URL = DATABASE_URL.replace("postgres://", "postgresql://", 1)
+db_url = make_url(DATABASE_URL)
+# Use the driver installed by requirements.txt regardless of SQLAlchemy's default.
+if db_url.drivername in ("postgres", "postgresql"):
+    db_url = db_url.set(drivername="postgresql+psycopg2")
 
-backend = make_url(DATABASE_URL).get_backend_name()
+backend = db_url.get_backend_name()
 if os.getenv("RENDER") == "true" and backend != "postgresql":
     raise RuntimeError("Set DATABASE_URL to a persistent PostgreSQL database on Render.")
 
 if backend == "sqlite":
-    engine = create_engine(DATABASE_URL, connect_args={"check_same_thread": False})
+    engine = create_engine(db_url, connect_args={"check_same_thread": False})
 else:
-    engine = create_engine(DATABASE_URL)
+    engine = create_engine(db_url)
 
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
