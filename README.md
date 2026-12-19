@@ -67,8 +67,8 @@ SecurePath AI is a production-grade, full-stack URL shortening ecosystem featuri
 | :--- | :--- | :--- | :--- |
 | `GET` | `/` | Public | System Health Metrics Verification |
 | `POST` | `/shorten` | Public | Executes safety analysis pipeline & creates mapping record |
-| `GET` | `/analytics` | Dashboard | Fetches complete database transaction logs & summaries |
-| `DELETE` | `/clear-all` | Administrator | Hard resets database instances & purges telemetry history |
+| `GET` | `/analytics` | Dashboard | Lists visible links and their analytics |
+| `POST` | `/clear-all` | Administrator | Hides all current links from the shared dashboard |
 | `GET` | `/{short_code}` | Public | Registers click interaction count and executes 307 redirect |
 
 ---
@@ -86,8 +86,16 @@ the standard `localhost` development origins.
 ALLOWED_ORIGINS=https://securepath-ai.vercel.app
 ```
 
-> Note: `/clear-all` is currently unauthenticated and is a known hardening item — a future
-> revision will place it behind an admin API key.
+**Clear All** requires the `X-Admin-Key` header matching `ADMIN_API_KEY`. Cached clients
+can still use `DELETE /clear-all` with the same hide-only behavior. Hidden codes stay
+reserved and continue to redirect and count clicks. New links appear on the dashboard.
+
+Deploy the backend first. Before redeploying, verify that Render's `DATABASE_URL`
+points to the existing PostgreSQL database. If using local SQLite, export the data
+and migrate it before restarting. The app rejects SQLite on Render. On startup,
+it adds `urls.hidden BOOLEAN NOT NULL DEFAULT FALSE` to older tables. Existing
+rows remain visible until cleared. The database role needs permission to alter
+the table for this first upgrade.
 
 ---
 

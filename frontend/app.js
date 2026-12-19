@@ -119,22 +119,22 @@ document.addEventListener("DOMContentLoaded", () => {
     // --- CLEAR DASHBOARD ---
     if (clearBtn) {
         clearBtn.addEventListener("click", async () => {
-            const confirmDelete = confirm("Clear all analytics data? This cannot be undone.");
-            if (!confirmDelete) return;
+            if (!confirm("Hide all links from the shared dashboard? Existing short links and QR codes will keep working.")) return;
 
             // This is a protected admin action — ask for the admin key and send it
             // in the X-Admin-Key header. The key is never stored in the code.
-            const adminKey = prompt("Enter the admin key to clear all data:");
+            const adminKey = prompt("Enter the admin key to clear the dashboard:");
             if (!adminKey) return;
 
             try {
                 const response = await fetch(`${BACKEND_URL}/clear-all`, {
-                    method: "DELETE",
+                    // Older servers reject POST, so a mixed deployment cannot delete links.
+                    method: "POST",
                     headers: { "X-Admin-Key": adminKey }
                 });
                 if (response.ok) {
                     await fetchAnalyticsHistory();
-                    showToast("Dashboard cleared.", "success");
+                    showToast("Dashboard cleared. Short links remain active.", "success");
                 } else if (response.status === 401) {
                     showToast("Unauthorized — wrong admin key.", "error");
                 } else {
@@ -214,7 +214,7 @@ document.addEventListener("DOMContentLoaded", () => {
         if (!linksArray || linksArray.length === 0) {
             dashboardBody.innerHTML = `
                 <tr><td colspan="6" class="empty-state">
-                    No links yet — paste a URL above to generate your first AI-scanned short link.
+                    No links to display. Paste a URL above to create a short link.
                 </td></tr>`;
             return;
         }

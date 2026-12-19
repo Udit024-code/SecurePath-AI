@@ -28,7 +28,7 @@ GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 # API never hands back a broken localhost link.
 PUBLIC_BASE_URL = os.getenv("PUBLIC_BASE_URL", "http://127.0.0.1:8000").rstrip("/")
 
-# Secret key that protects destructive admin endpoints (e.g. DELETE /clear-all).
+# Secret key for dashboard administration.
 # Set ADMIN_API_KEY in the environment (Render → Environment). If it is not set,
 # the admin endpoints fail closed (refuse the request) rather than allowing anyone in.
 ADMIN_API_KEY = os.getenv("ADMIN_API_KEY")
@@ -66,7 +66,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-models.Base.metadata.create_all(bind=database.engine)
+database.initialize_schema()
 
 # Added custom_alias to the expected payload
 class URLCreate(BaseModel):
@@ -171,7 +171,7 @@ def shorten_url(payload: URLCreate, db: Session = Depends(database.get_db)):
     # Check if user passed a custom alias
     if payload.custom_alias and payload.custom_alias.strip():
         short_code = payload.custom_alias.strip()
-        # Verify if this custom alias is already taken in our database
+        # Hidden aliases stay reserved so shared links can never be reassigned.
         db_exists = db.query(models.URLItem).filter(models.URLItem.short_code == short_code).first()
         if db_exists:
             raise HTTPException(status_code=400, detail="This custom alias is already taken!")
@@ -210,15 +210,16 @@ def shorten_url(payload: URLCreate, db: Session = Depends(database.get_db)):
     }
 
 @app.get("/analytics")
-def get_all_links(db: Session = Depends(database.get_db)):
-    return db.query(models.URLItem).all()
+def get_visible_links(db: Session = Depends(database.get_db)):
+    return db.query(models.URLItem).filter(models.URLItem.hidden.is_(False)).all()
 
-@app.delete("/clear-all")
+@app.post("/clear-all")
+@app.delete("/clear-all", include_in_schema=False)  # Support cached dashboards.
 def clear_all_links(
     db: Session = Depends(database.get_db),
     x_admin_key: str = Header(None),
 ):
-    # Fail closed: if no admin key is configured on the server, nobody can clear the DB.
+    # Keep the shared dashboard protected even when the key is missing.
     if not ADMIN_API_KEY:
         raise HTTPException(status_code=503, detail="Admin key not configured on the server.")
     # Reject the request unless the caller sent the matching secret key.
@@ -226,15 +227,18 @@ def clear_all_links(
         raise HTTPException(status_code=401, detail="Unauthorized: invalid or missing admin key.")
 
     try:
-        db.query(models.URLItem).delete()
+        db.query(models.URLItem).filter(models.URLItem.hidden.is_(False)).update(
+            {models.URLItem.hidden: True}, synchronize_session=False
+        )
         db.commit()
-        return {"message": "All analytics data cleared successfully!"}
-    except Exception as e:
+        return {"message": "Dashboard cleared. Short links remain active."}
+    except Exception as exc:
         db.rollback()
-        raise HTTPException(status_code=500, detail=f"Database clear failed: {str(e)}")
+        raise HTTPException(status_code=500, detail="Could not clear dashboard.") from exc
 
 @app.get("/{short_code}")
 def redirect_to_original(short_code: str, db: Session = Depends(database.get_db)):
+    # Dashboard visibility never affects redirects or click tracking.
     db_entry = db.query(models.URLItem).filter(models.URLItem.short_code == short_code).first()
     if not db_entry:
         raise HTTPException(status_code=404, detail="Short URL not found")
